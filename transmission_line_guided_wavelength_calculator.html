@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>傳輸線導波波長計算器</title>
+<style>
+  :root{
+    --bg:#f4f7fb; --card:#ffffff; --ink:#172033; --muted:#64748b;
+    --line:#d9e1ec; --accent:#1769aa; --accent2:#0b4f7c; --good:#087f5b;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; font-family:Segoe UI,"Microsoft JhengHei",Arial,sans-serif;
+    background:linear-gradient(135deg,#eef5fb,#f8fafc); color:var(--ink);
+  }
+  .wrap{max-width:1050px;margin:0 auto;padding:28px 18px 45px}
+  h1{margin:0 0 8px;font-size:30px}
+  .subtitle{color:var(--muted);margin-bottom:24px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  .card{
+    background:var(--card);border:1px solid var(--line);border-radius:16px;
+    padding:20px;box-shadow:0 8px 24px rgba(20,45,75,.07)
+  }
+  .full{grid-column:1/-1}
+  h2{font-size:19px;margin:0 0 16px}
+  label{display:block;font-weight:600;margin:12px 0 6px}
+  input,select{
+    width:100%;padding:11px 12px;border:1px solid #cbd5e1;border-radius:9px;
+    font-size:16px;background:#fff
+  }
+  .row{display:grid;grid-template-columns:1fr 120px;gap:8px}
+  .hint{font-size:13px;color:var(--muted);margin-top:5px}
+  .formula{
+    background:#f8fafc;border:1px solid var(--line);border-radius:10px;
+    padding:14px;line-height:1.9;font-family:Georgia,serif;font-size:18px
+  }
+  .results{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  .result{
+    border:1px solid var(--line);border-radius:12px;padding:15px;background:#fbfdff
+  }
+  .result .name{font-size:13px;color:var(--muted)}
+  .result .value{font-size:25px;font-weight:700;margin:5px 0}
+  .result .unit{font-size:13px;color:var(--muted)}
+  .highlight{border-color:#9bc4df;background:#f1f8fd}
+  .buttons{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+  button{
+    border:0;border-radius:9px;padding:11px 18px;font-size:15px;font-weight:700;
+    cursor:pointer;background:var(--accent);color:white
+  }
+  button.secondary{background:#e8eef5;color:#203047}
+  button:hover{background:var(--accent2)}
+  button.secondary:hover{background:#dbe4ee}
+  .note{
+    margin-top:14px;padding:12px 14px;border-left:4px solid var(--accent);
+    background:#f7fbff;color:#334155;line-height:1.7
+  }
+  .error{color:#b42318;font-weight:600;margin-top:10px;min-height:20px}
+  .footer{color:var(--muted);font-size:12px;text-align:center;margin-top:22px}
+  @media(max-width:760px){
+    .grid{grid-template-columns:1fr}.full{grid-column:auto}
+    .results{grid-template-columns:1fr}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>傳輸線導波波長計算器</h1>
+  <div class="subtitle">Microstrip / Transmission Line — Effective Relative Permittivity、自由空間波長 λ₀ 與導波波長 λg</div>
+
+  <div class="grid">
+    <section class="card">
+      <h2>① 輸入參數</h2>
+
+      <label for="er">基板相對介電常數 εr</label>
+      <input id="er" type="number" step="any" min="0.01" value="4.3">
+      <div class="hint">例如 FR-4 可先輸入 4.2～4.5；實際值請依材料/頻率資料。</div>
+
+      <label for="d">介質厚度 d</label>
+      <div class="row">
+        <input id="d" type="number" step="any" min="0" value="1.6">
+        <select id="dUnit">
+          <option value="mm" selected>mm</option>
+          <option value="mil">mil</option>
+          <option value="um">µm</option>
+          <option value="m">m</option>
+        </select>
+      </div>
+
+      <label for="w">Microstrip 線寬 W</label>
+      <div class="row">
+        <input id="w" type="number" step="any" min="0.000001" value="3.0">
+        <select id="wUnit">
+          <option value="mm" selected>mm</option>
+          <option value="mil">mil</option>
+          <option value="um">µm</option>
+          <option value="m">m</option>
+        </select>
+      </div>
+
+      <label for="freq">需求中心頻率 f</label>
+      <div class="row">
+        <input id="freq" type="number" step="any" min="0.000001" value="2.45">
+        <select id="freqUnit">
+          <option value="GHz" selected>GHz</option>
+          <option value="MHz">MHz</option>
+          <option value="kHz">kHz</option>
+          <option value="Hz">Hz</option>
+        </select>
+      </div>
+
+      <div id="error" class="error"></div>
+      <div class="buttons">
+        <button onclick="calculate()">計算</button>
+        <button class="secondary" onclick="resetForm()">恢復範例值</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>② Effective Relative Permittivity εe</h2>
+      <div class="formula">
+        ε<sub>e</sub> =
+        (ε<sub>r</sub> + 1) / 2 +
+        (ε<sub>r</sub> − 1) / 2 ×
+        1 / √(1 + 12d/W)
+      </div>
+
+      <label for="epsManual">Effective relative permittivity εe（可手動輸入）</label>
+      <input id="epsManual" type="number" step="any" min="0.000001" placeholder="留白＝依 εr、d、W 自動計算">
+      <div class="hint">若你已有量測/模擬得到的 εe，可直接輸入；此時 λg 以手動 εe 為準。</div>
+
+      <div class="note">
+        <b>計算邏輯：</b><br>
+        1. 若未輸入 εe → 依 εr、d、W 計算 εe。<br>
+        2. 若輸入 εe → 直接使用該值計算 λg。<br>
+        3. λ₀ = c / f；λg = λ₀ / √εe。
+      </div>
+    </section>
+
+    <section class="card full">
+      <h2>③ 計算結果</h2>
+      <div class="results">
+        <div class="result">
+          <div class="name">Effective Relative Permittivity</div>
+          <div class="value" id="outEps">—</div>
+          <div class="unit">εe</div>
+        </div>
+        <div class="result">
+          <div class="name">Vacuum Wavelength</div>
+          <div class="value" id="outL0">—</div>
+          <div class="unit">λ₀</div>
+        </div>
+        <div class="result highlight">
+          <div class="name">Guided Wavelength</div>
+          <div class="value" id="outLg">—</div>
+          <div class="unit">λg</div>
+        </div>
+      </div>
+
+      <div class="formula" style="margin-top:16px">
+        λ₀ = c / f &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+        λg = λ₀ / √ε<sub>e</sub>
+      </div>
+
+      <div id="detail" class="note"></div>
+    </section>
+  </div>
+
+  <div class="footer">
+    c = 299,792,458 m/s。此工具採用圖示中的 microstrip 有效介電常數近似公式。
+  </div>
+</div>
+
+<script>
+const C = 299792458;
+
+function toMeter(v, unit){
+  if(unit === "m") return v;
+  if(unit === "mm") return v * 1e-3;
+  if(unit === "um") return v * 1e-6;
+  if(unit === "mil") return v * 0.0000254;
+  return v;
+}
+function toHz(v, unit){
+  if(unit === "GHz") return v * 1e9;
+  if(unit === "MHz") return v * 1e6;
+  if(unit === "kHz") return v * 1e3;
+  return v;
+}
+function fmt(x, digits=6){
+  if(!isFinite(x)) return "—";
+  if(x === 0) return "0";
+  if(Math.abs(x) >= 100) return x.toFixed(3);
+  if(Math.abs(x) >= 1) return x.toFixed(6);
+  return x.toPrecision(digits);
+}
+function lengthText(m){
+  const mm = m*1000;
+  if(mm >= 1000) return fmt(m,6)+" m";
+  if(mm >= 1) return fmt(mm,6)+" mm";
+  if(mm >= 0.001) return fmt(mm,6)+" mm";
+  return fmt(m*1e6,6)+" µm";
+}
+function calculate(){
+  const er = parseFloat(document.getElementById("er").value);
+  const d0 = parseFloat(document.getElementById("d").value);
+  const w0 = parseFloat(document.getElementById("w").value);
+  const f0 = parseFloat(document.getElementById("freq").value);
+  const manual = parseFloat(document.getElementById("epsManual").value);
+  const d = toMeter(d0, document.getElementById("dUnit").value);
+  const w = toMeter(w0, document.getElementById("wUnit").value);
+  const f = toHz(f0, document.getElementById("freqUnit").value);
+  const err = document.getElementById("error");
+
+  if(!isFinite(er) || er <= 0 || !isFinite(d) || d <= 0 || !isFinite(w) || w <= 0 || !isFinite(f) || f <= 0){
+    err.textContent = "請確認 εr、d、W 與頻率都必須是大於 0 的有效數值。";
+    return;
+  }
+  err.textContent = "";
+
+  let eps;
+  let source;
+  if(isFinite(manual) && manual > 0){
+    eps = manual;
+    source = "本次使用您手動輸入的 εe。";
+  }else{
+    eps = (er + 1)/2 + (er - 1)/2 / Math.sqrt(1 + 12*d/w);
+    source = "本次 εe 由 εr、d、W 依公式自動計算。";
+  }
+
+  const lambda0 = C/f;
+  const lambdag = lambda0/Math.sqrt(eps);
+
+  document.getElementById("outEps").textContent = fmt(eps,8);
+  document.getElementById("outL0").textContent = lengthText(lambda0);
+  document.getElementById("outLg").textContent = lengthText(lambdag);
+  document.getElementById("detail").innerHTML =
+    `<b>計算摘要：</b> f = ${fmt(f/1e9,8)} GHz、d/W = ${fmt(d/w,6)}、εe = ${fmt(eps,8)}。<br>`+
+    `${source}<br>`+
+    `因此 λ₀ = ${lengthText(lambda0)}，導波波長 λg = ${lengthText(lambdag)}。`;
+}
+function resetForm(){
+  document.getElementById("er").value = 4.3;
+  document.getElementById("d").value = 1.6;
+  document.getElementById("dUnit").value = "mm";
+  document.getElementById("w").value = 3.0;
+  document.getElementById("wUnit").value = "mm";
+  document.getElementById("freq").value = 2.45;
+  document.getElementById("freqUnit").value = "GHz";
+  document.getElementById("epsManual").value = "";
+  calculate();
+}
+document.querySelectorAll("input,select").forEach(el=>{
+  el.addEventListener("input", calculate);
+  el.addEventListener("change", calculate);
+});
+calculate();
+</script>
+</body>
+</html>
