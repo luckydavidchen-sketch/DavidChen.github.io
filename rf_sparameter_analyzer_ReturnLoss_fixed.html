@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RF S-Parameter Analyzer — Smith Chart / Return Loss / VSWR</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:Arial,"Microsoft JhengHei",sans-serif;background:#f4f6f8;color:#17202a}
+header{background:#17202a;color:#fff;padding:18px 24px}header h1{margin:0;font-size:22px}header p{margin:6px 0 0;color:#cbd5df;font-size:13px}
+.wrap{max-width:1400px;margin:18px auto;padding:0 16px}
+.panel{background:#fff;border:1px solid #dce2e8;border-radius:12px;padding:16px;margin-bottom:16px;box-shadow:0 2px 8px #0000000b}
+.controls{display:flex;gap:12px;flex-wrap:wrap;align-items:end}.field{display:flex;flex-direction:column;gap:5px}.field label{font-size:12px;color:#586574;font-weight:bold}
+input,select,button{height:38px;border:1px solid #cbd3dc;border-radius:7px;padding:0 10px;background:#fff;font-size:14px}
+button{cursor:pointer;background:#1769aa;color:#fff;border:0;font-weight:bold;padding:0 16px}button.secondary{background:#66727f}
+.drop{border:2px dashed #b8c3cf;border-radius:10px;padding:18px;text-align:center;color:#647181;margin-bottom:14px;background:#fafbfd}.drop.drag{background:#eef7ff;border-color:#1769aa}
+.status{font-size:13px;color:#52606d;margin-top:10px}.bad{color:#b42318}.good{color:#067647}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.chart{height:510px;border:1px solid #e0e5ea;border-radius:10px;background:#fff;position:relative}.chart canvas{width:100%;height:100%;display:block}
+.chart h3{position:absolute;left:14px;top:10px;margin:0;font-size:15px;background:#ffffffdd;padding:3px 6px;border-radius:4px;z-index:2}
+.legend{position:absolute;right:12px;top:12px;font-size:12px;background:#ffffffdd;padding:5px 7px;border-radius:5px;z-index:2}
+.info{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}.card{background:#f7f9fb;border:1px solid #e1e6eb;border-radius:8px;padding:10px}.card small{display:block;color:#66727f}.card b{font-size:15px}
+@media(max-width:900px){.grid{grid-template-columns:1fr}.info{grid-template-columns:repeat(2,1fr)}.chart{height:430px}}
+</style>
+</head>
+<body>
+<header><h1>RF S-Parameter Analyzer</h1><p>S1P / S2P → Smith Chart + Return Loss + VSWR</p></header>
+<div class="wrap">
+<section class="panel">
+  <div id="drop" class="drop">把 .S1P 或 .S2P 檔案拖到這裡，或按下「選擇 Touchstone」<br>
+  <button id="pick" style="margin-top:10px">選擇 Touchstone</button>
+  <input id="file" type="file" accept=".s1p,.s2p,.S1P,.S2P" hidden></div>
+  <div class="controls">
+    <div class="field"><label>顯示參數</label><select id="param"><option value="S11">S11（預設）</option><option value="S21">S21</option><option value="S12">S12</option><option value="S22">S22</option></select></div>
+    <div class="field"><label>起始頻率</label><input id="fStart" type="number" step="any" placeholder="Auto"></div>
+    <div class="field"><label>終止頻率</label><input id="fStop" type="number" step="any" placeholder="Auto"></div>
+    <div class="field"><label>頻率單位</label><select id="unit"><option value="1e3">kHz</option><option value="1e6" selected>MHz</option><option value="1e9">GHz</option></select></div>
+    <div class="field"><label>參考阻抗 Z0 (Ω)</label><input id="z0" type="number" value="50" step="any"></div>
+    <button id="draw">更新圖表</button><button id="reset" class="secondary">Auto 範圍</button>
+  </div>
+  <div id="status" class="status">尚未載入檔案。</div>
+</section>
+
+<section class="panel info" id="info">
+  <div class="card"><small>檔案</small><b id="name">—</b></div>
+  <div class="card"><small>資料點</small><b id="points">—</b></div>
+  <div class="card"><small>頻率範圍</small><b id="range">—</b></div>
+  <div class="card"><small>最小 Return Loss</small><b id="rl">—</b></div>
+  <div class="card"><small>最佳 VSWR</small><b id="vswr">—</b></div>
+</section>
+
+<section class="grid">
+  <div class="chart"><h3>Smith Chart — S11</h3><div class="legend" id="smithLegend">—</div><canvas id="smith"></canvas></div>
+  <div class="chart"><h3>Return Loss — S11</h3><div class="legend">RL = -20 log10(|Γ|)</div><canvas id="rlchart"></canvas></div>
+  <div class="chart"><h3>VSWR — S11</h3><div class="legend">VSWR = (1+|Γ|)/(1-|Γ|)</div><canvas id="vswrchart"></canvas></div>
+  <div class="chart"><h3>資料點資訊</h3><div id="pointInfo" style="padding:52px 18px;font-size:14px;line-height:1.8;color:#4b5865">滑鼠移到圖表上可查看對應頻率與數值。</div></div>
+</section>
+</div>
+
+<script>
+let data=null, fileName="";
+const $=id=>document.getElementById(id);
+function resize(c){const r=c.getBoundingClientRect(),d=devicePixelRatio||1;c.width=r.width*d;c.height=r.height*d;const x=c.getContext("2d");x.setTransform(d,0,0,d,0,0);return [r.width,r.height,x]}
+function parseTouchstone(txt,name){
+  const lines=txt.replace(/\r/g,"").split("\n"); let unit="HZ",type="S",fmt="RI",z0=50,rows=[];
+  for(let raw of lines){let s=raw.trim(); if(!s||s[0]=="!")continue;
+    if(s[0]=="#"){let a=s.substring(1).trim().split(/\s+/).map(v=>v.toUpperCase()); unit=a[0]||"HZ"; type=a[1]||"S"; fmt=a[3]||"MA"; let zi=a.indexOf("R"); if(zi>=0&&a[zi+1])z0=parseFloat(a[zi+1]); continue;}
+    s=s.replace(/!.*/,"").trim(); if(!s)continue;
+    let a=s.split(/[\s,]+/).map(Number); if(a.some(Number.isNaN))continue;
+    rows.push(a);
+  }
+  if(!rows.length)throw Error("找不到有效 Touchstone 數據。");
+  const mult={HZ:1,KHZ:1e3,MHZ:1e6,GHZ:1e9}[unit]||1;
+  let n=(name||"").toLowerCase().endsWith(".s1p")?1:2;
+  const out=rows.map(a=>{let f=a[0]*mult, vals=a.slice(1), p={};
+    const pairs=n===1?["S11"]:["S11","S21","S12","S22"];
+    pairs.forEach((k,i)=>{let re=vals[i*2],im=vals[i*2+1],m=Math.hypot(re,im),ang=Math.atan2(im,re);
+      if(fmt==="DB"){m=Math.pow(10,re/20);ang=im*Math.PI/180;re=m*Math.cos(ang);im=m*Math.sin(ang)}
+      else if(fmt==="MA"){ang=im*Math.PI/180;re=m*Math.cos(ang);im=m*Math.sin(ang)}
+      p[k]={re,im,mag:m};
+    }); return {f,p};
+  });
+  return {rows:out,z0,name,fmt,unit};
+}
+function fmtF(f){if(f>=1e9)return (f/1e9).toFixed(4)+" GHz";if(f>=1e6)return (f/1e6).toFixed(3)+" MHz";if(f>=1e3)return (f/1e3).toFixed(3)+" kHz";return f.toFixed(0)+" Hz"}
+function calc(){
+  if(!data)return;
+  let key=$("param").value,z0=parseFloat($("z0").value)||50;
+  let lo=parseFloat($("fStart").value),hi=parseFloat($("fStop").value),unit=parseFloat($("unit").value);
+  if(!Number.isFinite(lo))lo=data.rows[0].f/unit;if(!Number.isFinite(hi))hi=data.rows[data.rows.length-1].f/unit;
+  if(lo>hi)[lo,hi]=[hi,lo];
+  let rows=data.rows.filter(r=>r.f>=lo*unit&&r.f<=hi*unit);
+  if(!rows.length){$("status").innerHTML='<span class="bad">此頻率範圍沒有資料點。</span>';return}
+  const vals=rows.map(r=>{
+    let s=r.p[key]||r.p.S11,m=s.mag;
+    // Return Loss 在本工具的繪圖座標採用負值方向：
+    // 0 dB 在最上方，-5/-10/-15/-20/-25 dB 依序向下。
+    // 物理公式仍為 RL = -20log10(|Γ|)，這裡只在繪圖顯示時轉成負值。
+    let rl=m>0?-Math.abs(20*Math.log10(m)):-25;
+    let vs=m<1?(1+m)/(1-m):999;
+    return {...r,s,rl,vs}
+  });
+  drawSmith(vals);drawLine($("rlchart"),vals,v=>v.rl,"Return Loss (dB)",true);drawLine($("vswrchart"),vals,v=>v.vs,"VSWR",false);
+  let minRL=Math.min(...vals.map(v=>v.rl)),bestVS=Math.min(...vals.map(v=>v.vs));
+  $("name").textContent=fileName;$("points").textContent=vals.length;$("range").textContent=fmtF(vals[0].f)+" ~ "+fmtF(vals.at(-1).f);
+  $("rl").textContent=minRL.toFixed(2)+" dB";$("vswr").textContent=bestVS.toFixed(3);
+  $("smithLegend").textContent=key+" · "+fmtF(vals[0].f)+" → "+fmtF(vals.at(-1).f);
+  $("status").innerHTML='<span class="good">已載入 '+fileName+'：'+data.fmt+' 格式、Z0='+z0+' Ω、'+data.rows.length+' 點。</span>';
+}
+function drawSmith(vals){
+  let [w,h,c]=resize($("smith"));c.clearRect(0,0,w,h);let cx=w/2,cy=h/2,R=Math.min(w,h)*.38;
+  c.strokeStyle="#cbd5df";c.lineWidth=1;
+  c.beginPath();c.arc(cx,cy,R,0,Math.PI*2);c.stroke();
+  function map(g){return [cx+R*(1+g.re)/(1),cy-R*g.im]}; // Γ-plane: outer radius is 1
+  // resistance circles r = 0, .2, .5, 1, 2, 5
+  [0.2,0.5,1,2,5].forEach(r=>{let rr=R/(r+1),ccx=cx+R*r/(r+1);c.beginPath();c.arc(ccx,cy,rr,0,Math.PI*2);c.stroke()});
+  // reactance arcs x = ±.2,.5,1,2,5
+  [0.2,0.5,1,2,5].forEach(x=>[-x,x].forEach(xx=>{let rr=R/Math.abs(xx),ccy=cy-R/xx;c.beginPath();c.arc(cx+R,ccy,rr,Math.atan2(cy-ccy,cx+R-(cx+R)),Math.atan2(cy-ccy,cx+R-(cx+R))+Math.PI*2);c.stroke()}));
+  c.strokeStyle="#94a3b8";c.beginPath();c.moveTo(cx-R,cy);c.lineTo(cx+R,cy);c.stroke();
+  // corrected Smith plot transform: normalized impedance -> reflection coefficient already
+  c.beginPath();vals.forEach((v,i)=>{let x=cx+R*v.s.re,y=cy-R*v.s.im;i?c.lineTo(x,y):c.moveTo(x,y)});c.strokeStyle="#1769aa";c.lineWidth=2;c.stroke();
+  let v=vals[0];c.fillStyle="#d92d20";c.beginPath();c.arc(cx+R*v.s.re,cy-R*v.s.im,5,0,Math.PI*2);c.fill();
+  v=vals.at(-1);c.fillStyle="#067647";c.beginPath();c.arc(cx+R*v.s.re,cy-R*v.s.im,5,0,Math.PI*2);c.fill();
+  c.fillStyle="#52606d";c.font="11px Arial";c.fillText("Γ = -1",cx-R-20,cy+18);c.fillText("Γ = 0",cx-14,cy+18);c.fillText("Γ = +1",cx+R-18,cy+18);
+}
+function drawLine(canvas,vals,fn,ylabel,invert){
+  let [w,h,c]=resize(canvas);c.clearRect(0,0,w,h);
+  let p={l:58,r:18,t:35,b:42},pw=w-p.l-p.r,ph=h-p.t-p.b;
+
+  let ys=vals.map(fn), ymin, ymax;
+
+  if(invert){
+    // Return Loss 固定座標：0 dB 在頂端，-25 dB 在底端。
+    // 不再依資料自動縮放，避免曲線跑到正 dB 區域。
+    ymin=-25;
+    ymax=0;
+  }else{
+    ymin=Math.min(...ys);ymax=Math.max(...ys);
+    if(!Number.isFinite(ymin))ymin=0;
+    if(!Number.isFinite(ymax))ymax=1;
+    if(ymax-ymin<1e-9){ymin-=1;ymax+=1}
+    let pad=(ymax-ymin)*.12;ymin-=pad;ymax+=pad;
+  }
+
+  c.strokeStyle="#e1e6eb";c.lineWidth=1;c.font="11px Arial";c.fillStyle="#66727f";
+
+  for(let i=0;i<=5;i++){
+    let y=p.t+ph*i/5,val=ymax-(ymax-ymin)*i/5;
+    c.beginPath();c.moveTo(p.l,y);c.lineTo(w-p.r,y);c.stroke();
+    c.fillText(invert ? val.toFixed(0) : val.toFixed(2),6,y+4);
+  }
+
+  for(let i=0;i<=5;i++){
+    let x=p.l+pw*i/5, f=vals[0].f+(vals.at(-1).f-vals[0].f)*i/5;
+    c.beginPath();c.moveTo(x,p.t);c.lineTo(x,h-p.b);c.stroke();
+    c.fillText(fmtF(f),x-25,h-12);
+  }
+
+  c.save();c.translate(15,h/2);c.rotate(-Math.PI/2);c.fillText(ylabel,0,0);c.restore();
+
+  c.beginPath();
+  vals.forEach((v,i)=>{
+    let x=p.l+pw*(v.f-vals[0].f)/(vals.at(-1).f-vals[0].f||1);
+    let yValue=fn(v);
+    // 超過圖表範圍的 RL 只裁切到 -25 dB，不改變原始資料。
+    if(invert)yValue=Math.max(-25,Math.min(0,yValue));
+    let y=p.t+ph*(ymax-yValue)/(ymax-ymin);
+    i?c.lineTo(x,y):c.moveTo(x,y);
+  });
+  c.strokeStyle="#1769aa";c.lineWidth=2;c.stroke();
+}
+$("pick").onclick=()=>$("file").click();
+$("file").onchange=e=>loadFile(e.target.files[0]);
+async function loadFile(f){if(!f)return;try{let txt=await f.text();data=parseTouchstone(txt,f.name);fileName=f.name;
+  $("fStart").value=(data.rows[0].f/1e6).toFixed(6);$("fStop").value=(data.rows.at(-1).f/1e6).toFixed(6);$("unit").value="1e6";
+  if(f.name.toLowerCase().endsWith(".s1p"))$("param").value="S11";else $("param").value="S11";calc();
+}catch(e){$("status").innerHTML='<span class="bad">讀取失敗：'+e.message+'</span>'}}
+$("draw").onclick=calc;
+$("reset").onclick=()=>{if(!data)return;$("fStart").value="";$("fStop").value="";calc()};
+["param","unit","z0"].forEach(id=>$(id).addEventListener("change",calc));
+$("drop").ondragover=e=>{e.preventDefault();$("drop").classList.add("drag")};
+$("drop").ondragleave=()=>$("drop").classList.remove("drag");
+$("drop").ondrop=e=>{e.preventDefault();$("drop").classList.remove("drag");loadFile(e.dataTransfer.files[0])};
+window.addEventListener("resize",()=>data&&calc());
+</script>
+</body></html>
